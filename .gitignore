@@ -1,0 +1,17 @@
+# Build output (CMake presets build into build/<preset>/; CubeIDE uses Debug/ and Release/)
+build/
+Debug/
+Release/
+
+# CubeIDE launch configurations are per-laptop
+*.launch
+
+# Note: .settings/ is tracked on purpose. In this VS Code (STM32Cube extension)
+# project it holds bundles.store.json, which pins the GCC/CMake/Ninja versions
+# so both laptops build with the same toolchain.
+
+# Editor / OS clutter
+.cache/
+*.swp
+.DS_Store
+Thumbs.db
