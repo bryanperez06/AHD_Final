@@ -1,0 +1,23 @@
+{
+    // Terminal > Run Task... (or Ctrl+Shift+B for the default build).
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build (Debug)",
+            "type": "shell",
+            "command": "cube",
+            "args": ["cmake", "--build", "--preset", "Debug"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            // Build, flash and reset the board with no debugger attached.
+            "label": "Flash and run (no debug)",
+            "type": "shell",
+            "dependsOn": "Build (Debug)",
+            "command": "${env:LOCALAPPDATA}/stm32cube/bundles/programmer/2.24.0+st.1/bin/STM32_Programmer_CLI.exe",
+            "args": ["-c", "port=SWD", "mode=UR", "-w", "${workspaceFolder}/build/Debug/AHD_Final.elf", "-v", "-rst"],
+            "problemMatcher": []
+        }
+    ]
+}
