@@ -1,0 +1,143 @@
+<#
+.SYNOPSIS
+    Replay a cycle CSV through the real laundry.c on the PC, or run the
+    built-in self-test.
+
+.DESCRIPTION
+    Compiles tests/replay.c + Src/laundry.c for Windows (Visual Studio's clang
+    or MSVC, or any gcc/clang on PATH) and runs it.
+
+    With no -Csv it runs the self-test on tests/data/synthetic_cycle.csv and
+    checks the expected transitions, with and without the door sensor.
+    It prints PASS/FAIL and exits 1 on failure.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File tests\run_replay.ps1
+    powershell -ExecutionPolicy Bypass -File tests\run_replay.ps1 -Csv data\washer1_normal_2026-12-14_1402.csv
+    powershell -ExecutionPolicy Bypass -File tests\run_replay.ps1 -Csv data\washer1.csv -On 25 -Off 8
+    powershell -ExecutionPolicy Bypass -File tests\run_replay.ps1 -Csv data\washer1.csv -Door -DoorOpenAfter 120
+#>
+param(
+    [string]$Csv,
+    [double]$On = 0,           # override LAUNDRY_ON_THRESHOLD (0 = use laundry.h)
+    [double]$Off = 0,          # override LAUNDRY_OFF_THRESHOLD
+    [switch]$Door,             # build with LAUNDRY_HAVE_DOOR_SENSOR=1
+    [int]$DoorOpenAfter = -1   # with -Door: open the door N s after DONE
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$outDir = Join-Path $root 'build\host'
+New-Item -ItemType Directory -Force $outDir | Out-Null
+
+function Find-Compiler {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($vs in (& $vswhere -products * -property installationPath)) {
+            $clang = Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang.exe'
+            if (Test-Path $clang) { return @{ kind = 'clang'; exe = $clang } }
+            $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+            if (Test-Path $vcvars) { return @{ kind = 'msvc'; exe = $vcvars } }
+        }
+    }
+    foreach ($c in 'clang', 'gcc') {
+        $cmd = Get-Command $c -ErrorAction SilentlyContinue
+        if ($cmd) { return @{ kind = 'clang'; exe = $cmd.Source } }
+    }
+    throw "No PC C compiler found. Install Visual Studio (Desktop development with C++) or LLVM."
+}
+
+function Build-Replay([string[]]$defines, [string]$tag) {
+    $exe = Join-Path $outDir "replay_$tag.exe"
+    $srcs = @((Join-Path $root 'tests\replay.c'), (Join-Path $root 'Src\laundry.c'))
+    $inc = Join-Path $root 'Inc'
+    $cc = Find-Compiler
+    if ($cc.kind -eq 'clang') {
+        $args = @('-std=c11', '-Wall', '-Wextra', '-D_CRT_SECURE_NO_WARNINGS', "-I$inc") +
+                ($defines | ForEach-Object { "-D$_" }) + $srcs + @('-o', $exe)
+        & $cc.exe @args
+    } else {
+        $d = ($defines | ForEach-Object { "/D$_" }) -join ' '
+        cmd /c "`"$($cc.exe)`" >nul && cl /nologo /W4 /D_CRT_SECURE_NO_WARNINGS /I`"$inc`" $d `"$($srcs[0])`" `"$($srcs[1])`" /Fe`"$exe`" /Fo`"$outDir\\`""
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+    return $exe
+}
+
+function Format-Num([double]$v) { $v.ToString('0.0###', [Globalization.CultureInfo]::InvariantCulture) + 'f' }
+
+function Invoke-Replay([string]$csvPath, [bool]$door, [int]$doorAfter, [string]$tag) {
+    $defs = @()
+    if ($On -gt 0) { $defs += "LAUNDRY_ON_THRESHOLD=$(Format-Num $On)" }
+    if ($Off -gt 0) { $defs += "LAUNDRY_OFF_THRESHOLD=$(Format-Num $Off)" }
+    if ($door) { $defs += 'LAUNDRY_HAVE_DOOR_SENSOR=1' }
+    $exe = Build-Replay $defs $tag
+    $a = @($csvPath)
+    if ($door -and $doorAfter -ge 0) { $a += @('--door-open-after', "$doorAfter") }
+    $out = & $exe @a
+    if ($LASTEXITCODE -ne 0) { throw "replay failed: $out" }
+    return $out
+}
+
+function Show-Result($lines) {
+    foreach ($l in $lines) {
+        if ($l -match '^TRANSITION (\d+) (\w+) (\w+) (\d+)') {
+            $msg = "{0,6} s ({1,5:0.0} min)  {2} -> {3}" -f $Matches[1], ([int]$Matches[1] / 60), $Matches[2], $Matches[3]
+            if ($Matches[2] -eq 'BUSY') { $msg += "   cycle length $([math]::Round([int]$Matches[4] / 60, 1)) min" }
+            Write-Host $msg
+        } else {
+            Write-Host $l -ForegroundColor DarkGray
+        }
+    }
+}
+
+function Get-Transitions($lines) {
+    $lines | Where-Object { $_ -match '^TRANSITION' } | ForEach-Object {
+        $p = $_.Split(' '); [pscustomobject]@{ t = [int]$p[1]; from = $p[2]; to = $p[3]; len = [int]$p[4] }
+    }
+}
+
+# ---- replay a given file -----------------------------------------------------
+if ($Csv) {
+    $lines = Invoke-Replay (Resolve-Path $Csv).Path $Door.IsPresent $DoorOpenAfter 'custom'
+    Show-Result $lines
+    exit 0
+}
+
+# ---- self-test on the synthetic cycle ----------------------------------------
+if ($On -gt 0 -or $Off -gt 0) { Write-Host "Self-test uses laundry.h thresholds; -On/-Off ignored." -ForegroundColor Yellow; $On = 0; $Off = 0 }
+$syn = Join-Path $PSScriptRoot 'data\synthetic_cycle.csv'
+if (-not (Test-Path $syn)) { & (Join-Path $PSScriptRoot 'make_synthetic_cycle.ps1') | Out-Null }
+
+$fail = 0
+function Test-That([bool]$cond, [string]$what) {
+    if ($cond) { Write-Host "  PASS  $what" -ForegroundColor Green }
+    else { Write-Host "  FAIL  $what" -ForegroundColor Red; $script:fail++ }
+}
+function Near([int]$v, [int]$want, [int]$tol) { [math]::Abs($v - $want) -le $tol }
+
+Write-Host "Self-test 1: no door sensor (BUSY -> FREE)"
+$lines = Invoke-Replay $syn $false -1 'selftest'
+Show-Result $lines
+$tr = @(Get-Transitions $lines)
+Test-That ($tr.Count -eq 2) "exactly 2 transitions (soak and drain did not end the cycle)"
+if ($tr.Count -ge 2) {
+    Test-That ($tr[0].to -eq 'BUSY' -and $tr[0].t -gt 300 -and $tr[0].t -le 360) "BUSY within 1 min of the wash starting at 300 s (got $($tr[0].t) s)"
+    Test-That ($tr[1].to -eq 'FREE' -and (Near $tr[1].t 2220 10)) "FREE about 5 min after the spin stops (got $($tr[1].t) s)"
+    Test-That (Near $tr[1].len 1620 30) "cycle length about 27 min (got $([math]::Round($tr[1].len/60,1)) min)"
+}
+Test-That (($lines -match 'finished_flags=1').Count -eq 1) "cycle_just_finished fired exactly once"
+
+Write-Host "`nSelf-test 2: door sensor (BUSY -> DONE, door opens 60 s later -> FREE)"
+$lines = Invoke-Replay $syn $true 60 'selftest_door'
+Show-Result $lines
+$tr = @(Get-Transitions $lines)
+Test-That ($tr.Count -eq 3) "exactly 3 transitions"
+if ($tr.Count -ge 3) {
+    Test-That ($tr[1].to -eq 'DONE' -and (Near $tr[1].t 2220 10)) "DONE when the cycle ends (got $($tr[1].t) s)"
+    Test-That ($tr[2].to -eq 'FREE' -and $tr[2].t -eq $tr[1].t + 60) "FREE when the door opens (got $($tr[2].t) s)"
+}
+Test-That (($lines -match 'finished_flags=1').Count -eq 1) "notification flag fired once, on DONE (not on door open)"
+
+if ($fail) { Write-Host "`n$fail check(s) FAILED" -ForegroundColor Red; exit 1 }
+Write-Host "`nAll checks passed" -ForegroundColor Green

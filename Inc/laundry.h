@@ -6,13 +6,21 @@
  * Person B codes against this header only. Until laundry.c is ready, B can
  * build with a fake implementation that toggles state every 30 s.
  *
- * Detection (see proposal, days 3-5):
- *   FREE -> BUSY  when activity stays above LAUNDRY_ON_THRESHOLD for
- *                 LAUNDRY_BUSY_CONFIRM_SEC.
- *   BUSY -> DONE  when activity stays below LAUNDRY_OFF_THRESHOLD for
- *                 LAUNDRY_FREE_CONFIRM_SEC (quiet fill/soak phases are shorter).
- *   DONE -> FREE  when the door opens (door sensor add-on). Without the door
- *                 sensor, DONE is skipped and BUSY goes straight to FREE.
+ * Feed laundry_update() one activity value per second (vibration.c). Two
+ * thresholds give hysteresis so the state does not flicker:
+ *
+ *   FREE/DONE -> BUSY  at least LAUNDRY_BUSY_MIN_ACTIVE of the last
+ *                      LAUNDRY_BUSY_CONFIRM_SEC seconds had activity >= ON.
+ *                      A window, not "every second in a row", because washers
+ *                      pause between agitation strokes.
+ *   BUSY -> DONE       activity <  OFF for LAUNDRY_FREE_CONFIRM_SEC seconds in
+ *                      a row (any reading >= OFF restarts the count), so quiet
+ *                      fill and soak phases, which are shorter, do not end
+ *                      the cycle.
+ *   DONE -> FREE       the door opens (laundry_door_opened(), door sensor).
+ *
+ * Without the door sensor (LAUNDRY_HAVE_DOOR_SENSOR 0) there is no DONE:
+ * BUSY goes straight to FREE when the cycle ends.
  */
 #ifndef LAUNDRY_H
 #define LAUNDRY_H
@@ -30,28 +38,55 @@ typedef enum {
     MACHINE_DONE      /* cycle ended, clothes still inside (needs door sensor) */
 } machine_state_t;
 
-/* Timing from the proposal. Thresholds are placeholders until they are
- * picked from the recorded cycle plot in data/. */
-#define LAUNDRY_BUSY_CONFIRM_SEC   60u      /* sustained vibration before BUSY */
-#define LAUNDRY_FREE_CONFIRM_SEC   (5u * 60u) /* stillness before cycle counts as ended */
-#define LAUNDRY_ON_THRESHOLD       0.0f     /* TODO(A): "clearly running" activity level */
-#define LAUNDRY_OFF_THRESHOLD      0.0f     /* TODO(A): "clearly still" activity level */
+/* Timing from the proposal. */
+#ifndef LAUNDRY_BUSY_CONFIRM_SEC
+#define LAUNDRY_BUSY_CONFIRM_SEC   60u        /* window for sustained vibration */
+#endif
+#ifndef LAUNDRY_BUSY_MIN_ACTIVE
+#define LAUNDRY_BUSY_MIN_ACTIVE    45u        /* seconds >= ON needed in that window */
+#endif
+#ifndef LAUNDRY_FREE_CONFIRM_SEC
+#define LAUNDRY_FREE_CONFIRM_SEC   (5u * 60u) /* stillness before the cycle counts as ended */
+#endif
+
+/* Activity thresholds in mg (std dev of |a| per second; ~1 mg when still on
+ * the bench). PLACEHOLDERS until they are picked from a real recorded cycle:
+ * replay the CSV with tests/run_replay.ps1 -On <x> -Off <y> to try values. */
+#ifndef LAUNDRY_ON_THRESHOLD
+#define LAUNDRY_ON_THRESHOLD       30.0f      /* TODO(A): "clearly running" */
+#endif
+#ifndef LAUNDRY_OFF_THRESHOLD
+#define LAUNDRY_OFF_THRESHOLD      10.0f      /* TODO(A): "clearly still" */
+#endif
+
+/* Set to 1 once door.c (reed switch) is wired in and calls laundry_door_opened(). */
+#ifndef LAUNDRY_HAVE_DOOR_SENSOR
+#define LAUNDRY_HAVE_DOOR_SENSOR   0
+#endif
 
 /** Reset the state machine to MACHINE_FREE. Call once at startup. */
 void laundry_init(void);
 
 /**
  * Feed one activity value. Call exactly once per second.
- * @param activity  std-dev (or mean absolute change) of the acceleration
- *                  magnitude over the last second; ~0 when the machine is still.
+ * @param activity  std dev of the acceleration magnitude over the last
+ *                  second, in mg (vibration_poll()).
  */
 void laundry_update(float activity);
 
 /** Current machine state. */
 machine_state_t laundry_get_state(void);
 
-/** Seconds the current cycle has been running (0 when FREE). */
+/**
+ * Seconds the cycle has been running. Counts from when the vibration started
+ * (the 60 s confirmation is included). In DONE it holds the finished cycle's
+ * length; in FREE it is 0.
+ */
 uint32_t laundry_get_elapsed_sec(void);
+
+/** Length in seconds of the last finished cycle (0 if none yet). For the
+ *  report's test numbers and the display. */
+uint32_t laundry_get_last_cycle_sec(void);
 
 /**
  * Returns 1 exactly once after a cycle ends (BUSY -> DONE, or BUSY -> FREE
@@ -59,6 +94,10 @@ uint32_t laundry_get_elapsed_sec(void);
  * the "Washer 1 is done" notification.
  */
 uint8_t laundry_cycle_just_finished(void);
+
+/** Door sensor event (door.c): call when the door goes from closed to open.
+ *  Moves DONE -> FREE; ignored in other states. */
+void laundry_door_opened(void);
 
 #ifdef __cplusplus
 }

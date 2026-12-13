@@ -3,7 +3,7 @@
     Record the board's vibration CSV stream to a file (Person A, days 1-2).
 
 .DESCRIPTION
-    Reads "seconds,activity_mg,mark" lines from the ST-LINK virtual COM port,
+    Reads "seconds,activity_mg,mark,state" lines from the ST-LINK virtual COM port,
     shows them live, and saves them to a CSV under data/. A "clock" column
     with the laptop's time is added so you can match the data to notes like
     "started washer 14:02". Lines starting with '#' (board comments) are shown
@@ -42,7 +42,7 @@ $sp.NewLine = "`n"
 $sp.ReadTimeout = 2000
 $writer = New-Object System.IO.StreamWriter($file, $false, (New-Object System.Text.UTF8Encoding $false))
 $writer.AutoFlush = $true
-$writer.WriteLine('seconds,activity_mg,mark,clock')
+$writer.WriteLine('seconds,activity_mg,mark,state,clock')
 
 Write-Host "Logging $Port -> $file"
 Write-Host "Press the board's blue button to mark events. Ctrl+C to stop."
@@ -53,20 +53,22 @@ try {
     while ($true) {
         try { $line = $sp.ReadLine().Trim() } catch [System.TimeoutException] { continue }
         if (-not $line) { continue }
-        if ($line.StartsWith('#') -or $line -eq 'seconds,activity_mg,mark') {
-            Write-Host $line -ForegroundColor DarkGray
+        if ($line.StartsWith('#') -or $line.StartsWith('seconds,')) {
+            $color = if ($line -match ' -> ') { 'Cyan' } else { 'DarkGray' }   # state changes stand out
+            Write-Host $line -ForegroundColor $color
             continue
         }
-        if ($line -notmatch '^\d+,[\d.]+,[01]$') {
+        if ($line -notmatch '^\d+,[\d.]+,[01](,[A-Z]+)?$') {
             Write-Host "skipped: $line" -ForegroundColor Yellow
             continue
         }
         $clock = Get-Date -Format 'HH:mm:ss'
+        if ($line.Split(',').Count -eq 3) { $line += ',' }   # older firmware: no state column
         $writer.WriteLine("$line,$clock")
         $rows++
         $parts = $line.Split(',')
         $markText = if ($parts[2] -eq '1') { '  <-- MARK' } else { '' }
-        Write-Host ("{0}  t={1,6}s  activity={2,8} mg{3}" -f $clock, $parts[0], $parts[1], $markText)
+        Write-Host ("{0}  t={1,6}s  activity={2,8} mg  {3,-4}{4}" -f $clock, $parts[0], $parts[1], $parts[3], $markText)
     }
 }
 finally {

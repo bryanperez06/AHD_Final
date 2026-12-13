@@ -54,6 +54,7 @@ target_sources(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/Src/system_stm32l4xx.c
   ${CMAKE_CURRENT_SOURCE_DIR}/Src/stm32l4xx_it.c
   ${CMAKE_CURRENT_SOURCE_DIR}/Src/vibration.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/Src/laundry.c
   ${DRIVER_SOURCES}
 )
 

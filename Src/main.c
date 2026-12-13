@@ -1,28 +1,54 @@
 /**
  * @file    main.c
- * @brief   LaundryLink - days 1-2 (Person A): vibration data logging.
+ * @brief   LaundryLink - vibration sensing and FREE/BUSY/DONE detection
+ *          (Person A, days 1-5).
  *
  * Streams one CSV line per second over the ST-LINK virtual COM port
  * (115200 8N1):
  *
- *     seconds,activity_mg,mark
+ *     seconds,activity_mg,mark,state
  *
  *   activity_mg  std dev of the acceleration magnitude over that second
  *   mark         1 if the blue user button was pressed during that second.
  *                Press it while recording to tag cycle events (start, soak,
  *                spin, end) so they line up with the plot.
+ *   state        FREE, BUSY or DONE from laundry.c
  *
- * Lines starting with '#' are comments; tools/log_serial.ps1 skips them.
- * LED2 toggles every second as a heartbeat.
+ * Lines starting with '#' are comments (state changes are reported this way);
+ * tools/log_serial.ps1 shows them but does not save them.
+ *
+ * LED2: off = FREE, solid = BUSY, blinking = DONE.
  */
 #include <stdio.h>
 #include "main.h"
 #include "vibration.h"
+#include "laundry.h"
 
 UART_HandleTypeDef huart_debug;
 
 static void SystemClock_Config(void);
 static void DebugUart_Init(void);
+
+static const char *state_name(machine_state_t s)
+{
+    switch (s) {
+    case MACHINE_BUSY: return "BUSY";
+    case MACHINE_DONE: return "DONE";
+    default:           return "FREE";
+    }
+}
+
+/* Called once per second. */
+static void show_state_on_led(machine_state_t s)
+{
+    if (s == MACHINE_BUSY) {
+        BSP_LED_On(LED2);
+    } else if (s == MACHINE_DONE) {
+        BSP_LED_Toggle(LED2);
+    } else {
+        BSP_LED_Off(LED2);
+    }
+}
 
 int main(void)
 {
@@ -40,19 +66,43 @@ int main(void)
         printf("# ERROR: LSM6DSL accelerometer not responding\r\n");
         Error_Handler();
     }
-    printf("seconds,activity_mg,mark\r\n");
+    laundry_init();
+    printf("# thresholds: on %.1f mg, off %.1f mg; busy when %u of %u s active, done after %u s still\r\n",
+           (double)LAUNDRY_ON_THRESHOLD, (double)LAUNDRY_OFF_THRESHOLD,
+           (unsigned)LAUNDRY_BUSY_MIN_ACTIVE, (unsigned)LAUNDRY_BUSY_CONFIRM_SEC,
+           (unsigned)LAUNDRY_FREE_CONFIRM_SEC);
+    printf("seconds,activity_mg,mark,state\r\n");
 
     uint32_t seconds = 0;
     uint8_t was_pressed = 0;
     uint8_t mark = 0;
+    machine_state_t prev = laundry_get_state();
 
     for (;;) {
         float activity;
         if (vibration_poll(&activity)) {
             seconds++;
-            printf("%lu,%.2f,%u\r\n", (unsigned long)seconds, (double)activity, mark);
+            laundry_update(activity);
+            machine_state_t now = laundry_get_state();
+
+            /* Report changes by comparing states, not with
+             * laundry_cycle_just_finished(): that flag is read once, and the
+             * notification code (Person B) needs it. */
+            if (now != prev) {
+                printf("# %s -> %s at %lu s", state_name(prev), state_name(now),
+                       (unsigned long)seconds);
+                if (prev == MACHINE_BUSY) {
+                    printf(" (cycle length %lu s)",
+                           (unsigned long)laundry_get_last_cycle_sec());
+                }
+                printf("\r\n");
+                prev = now;
+            }
+
+            printf("%lu,%.2f,%u,%s\r\n", (unsigned long)seconds, (double)activity,
+                   mark, state_name(now));
             mark = 0;
-            BSP_LED_Toggle(LED2);
+            show_state_on_led(now);
         }
 
         /* User button reads low while pressed; latch a mark for this second. */
