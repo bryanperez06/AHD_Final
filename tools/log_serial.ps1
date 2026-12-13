@@ -10,6 +10,12 @@
     but not saved. Stop with Ctrl+C; every line is written as it arrives, so
     nothing is lost.
 
+    While no program has the port open, the ST-LINK holds some old output and
+    drops the rest, then sends it all at once when the port opens. So the
+    logger throws away everything that arrives in the first moment and starts
+    from the next complete line. If seconds ever jump (a lost line), it shows
+    a warning; the saved CSV just has that gap.
+
     No Python needed: this uses only Windows PowerShell.
 
 .EXAMPLE
@@ -48,8 +54,26 @@ Write-Host "Logging $Port -> $file"
 Write-Host "Press the board's blue button to mark events. Ctrl+C to stop."
 
 $rows = 0
+$lastSec = -1
 try {
     $sp.Open()
+
+    # Drop the stale burst the ST-LINK sends on open: keep discarding until the
+    # port has been quiet for 300 ms (the board sends one line per second, so
+    # a quiet gap means the burst is over), then wait for the next newline so
+    # we start on a line boundary.
+    $drained = 0
+    $quietSince = Get-Date
+    $deadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $deadline) {
+        $chunk = $sp.ReadExisting()
+        if ($chunk) { $drained += $chunk.Length; $quietSince = Get-Date }
+        elseif (((Get-Date) - $quietSince).TotalMilliseconds -ge 300) { break }
+        Start-Sleep -Milliseconds 50
+    }
+    try { [void]$sp.ReadLine() } catch [System.TimeoutException] { }
+    if ($drained) { Write-Host "Discarded $drained bytes of old buffered output" -ForegroundColor DarkGray }
+
     while ($true) {
         try { $line = $sp.ReadLine().Trim() } catch [System.TimeoutException] { continue }
         if (-not $line) { continue }
@@ -67,6 +91,12 @@ try {
         $writer.WriteLine("$line,$clock")
         $rows++
         $parts = $line.Split(',')
+        $sec = [int]$parts[0]
+        if ($lastSec -ge 0 -and $sec -ne $lastSec + 1) {
+            if ($sec -lt $lastSec) { Write-Host "Board restarted (t went from $lastSec s to $sec s)" -ForegroundColor Yellow }
+            else { Write-Host "Gap: $($sec - $lastSec - 1) line(s) lost between t=$lastSec s and t=$sec s" -ForegroundColor Yellow }
+        }
+        $lastSec = $sec
         $markText = if ($parts[2] -eq '1') { '  <-- MARK' } else { '' }
         Write-Host ("{0}  t={1,6}s  activity={2,8} mg  {3,-4}{4}" -f $clock, $parts[0], $parts[1], $parts[3], $markText)
     }
