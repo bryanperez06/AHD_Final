@@ -39,9 +39,10 @@ list(FILTER HAL_SOURCES EXCLUDE REGEX "_template\\.c$")
 set(DRIVER_SOURCES
   ${HAL_SOURCES}
   # Board support: LEDs, user button, debug UART, sensor I2C bus.
-  # Day 1 (Person A): add stm32l4s5i_iot01_accelero.c and
-  # Components/lsm6dsl/lsm6dsl.c here for the accelerometer.
   ${DRIVERS_DIR}/BSP/B-L4S5I-IOT01/stm32l4s5i_iot01.c
+  # LSM6DSL accelerometer
+  ${DRIVERS_DIR}/BSP/B-L4S5I-IOT01/stm32l4s5i_iot01_accelero.c
+  ${DRIVERS_DIR}/BSP/Components/lsm6dsl/lsm6dsl.c
 )
 
 # Vendor code is not ours to fix: build it without our -Wall/-Wextra noise.
@@ -52,6 +53,7 @@ target_sources(${PROJECT_NAME} PRIVATE
   # User defined sources
   ${CMAKE_CURRENT_SOURCE_DIR}/Src/system_stm32l4xx.c
   ${CMAKE_CURRENT_SOURCE_DIR}/Src/stm32l4xx_it.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/Src/vibration.c
   ${DRIVER_SOURCES}
 )
 
@@ -90,4 +92,7 @@ target_link_directories(${PROJECT_NAME} PRIVATE
 # Add additional linker libraries
 target_link_libraries(${PROJECT_NAME} PRIVATE
   # Add additional linker libraries here
+  # libm again after the objects: flags.cmake puts -lm before them, so
+  # sqrtf() and friends would otherwise be unresolved.
+  m
 )

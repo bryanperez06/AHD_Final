@@ -1,16 +1,23 @@
 /**
  * @file    main.c
- * @brief   LaundryLink - Day 0 bring-up on the B-L4S5I-IOT01A.
+ * @brief   LaundryLink - days 1-2 (Person A): vibration data logging.
  *
- * Checks that the toolchain, HAL and board support work:
- *   - system clock at 120 MHz
- *   - LED2 (PB14) blinks once per second
- *   - "hello" and an uptime counter go out over the ST-LINK virtual COM port
- *     (open the board's COM port at 115200 8N1)
- *   - the blue user button (PC13) is read and reported over UART
+ * Streams one CSV line per second over the ST-LINK virtual COM port
+ * (115200 8N1):
+ *
+ *     seconds,activity_mg,mark
+ *
+ *   activity_mg  std dev of the acceleration magnitude over that second
+ *   mark         1 if the blue user button was pressed during that second.
+ *                Press it while recording to tag cycle events (start, soak,
+ *                spin, end) so they line up with the plot.
+ *
+ * Lines starting with '#' are comments; tools/log_serial.ps1 skips them.
+ * LED2 toggles every second as a heartbeat.
  */
 #include <stdio.h>
 #include "main.h"
+#include "vibration.h"
 
 UART_HandleTypeDef huart_debug;
 
@@ -26,26 +33,32 @@ int main(void)
     BSP_PB_Init(BUTTON_USER, BUTTON_MODE_GPIO);
     DebugUart_Init();
 
-    printf("\r\nhello from LaundryLink (B-L4S5I-IOT01A, %lu MHz)\r\n",
+    printf("\r\n# LaundryLink vibration logger (B-L4S5I-IOT01A, %lu MHz)\r\n",
            (unsigned long)(HAL_RCC_GetSysClockFreq() / 1000000u));
 
-    uint32_t last_tick = HAL_GetTick();
+    if (vibration_init() != 0) {
+        printf("# ERROR: LSM6DSL accelerometer not responding\r\n");
+        Error_Handler();
+    }
+    printf("seconds,activity_mg,mark\r\n");
+
     uint32_t seconds = 0;
     uint8_t was_pressed = 0;
+    uint8_t mark = 0;
 
     for (;;) {
-        /* Blink LED2 and print uptime once per second (no blocking delay). */
-        if (HAL_GetTick() - last_tick >= 1000u) {
-            last_tick += 1000u;
+        float activity;
+        if (vibration_poll(&activity)) {
             seconds++;
+            printf("%lu,%.2f,%u\r\n", (unsigned long)seconds, (double)activity, mark);
+            mark = 0;
             BSP_LED_Toggle(LED2);
-            printf("uptime %lu s\r\n", (unsigned long)seconds);
         }
 
-        /* User button reads low while pressed. */
+        /* User button reads low while pressed; latch a mark for this second. */
         uint8_t pressed = (BSP_PB_GetState(BUTTON_USER) == GPIO_PIN_RESET);
         if (pressed && !was_pressed) {
-            printf("button pressed\r\n");
+            mark = 1;
         }
         was_pressed = pressed;
     }

@@ -21,6 +21,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "stm32l4xx_it.h"
+#include "vibration.h"
 
 /** @addtogroup STM32L4xx_HAL_Examples
   * @{
@@ -155,6 +156,14 @@ void SysTick_Handler(void)
 /*void PPP_IRQHandler(void)
 {
 }*/
+
+/* TIM6: 50 Hz accelerometer sample tick (vibration.c).
+ * The name must match this project's startup file (TIM6_DACUNDER_IRQHandler,
+ * not ST's usual TIM6_DAC_IRQHandler), or the interrupt hangs in Default_Handler. */
+void TIM6_DACUNDER_IRQHandler(void)
+{
+  HAL_TIM_IRQHandler(&htim6);
+}
 
 
 /**
