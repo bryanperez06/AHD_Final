@@ -139,5 +139,24 @@ if ($tr.Count -ge 3) {
 }
 Test-That (($lines -match 'finished_flags=1').Count -eq 1) "notification flag fired once, on DONE (not on door open)"
 
+$real = Join-Path $root 'data\washer1_normal_2026-12-13.csv'
+if (Test-Path $real) {
+    Write-Host "`nSelf-test 3: real cycle (washer 1, 2026-12-13)"
+    # The recording has an accidental bump at t=1037 s (17:49:35) that hid a
+    # false FREE during the 5.7-min rinse fill. Test with and without it.
+    $nobump = Join-Path $outDir 'washer1_nobump.csv'
+    (Get-Content $real) -replace '^1037,37\.25,', '1037,5.60,' | Set-Content $nobump -Encoding ascii
+    foreach ($case in @(@{ f = $real; name = 'as recorded' }, @{ f = $nobump; name = 'bump removed' })) {
+        $lines = Invoke-Replay $case.f $false -1 'selftest_real'
+        $tr = @(Get-Transitions $lines)
+        $desc = ($tr | ForEach-Object { "$($_.from)->$($_.to)@$($_.t)" }) -join ', '
+        Test-That ($tr.Count -eq 2 -and $tr[0].to -eq 'BUSY' -and $tr[1].to -eq 'FREE') "$($case.name): one BUSY, one FREE, no false FREE in the rinse fill ($desc)"
+        # Row 2229 = t 2355 s: 5 min after the washer stopped (rows, not seconds:
+        # the file is missing 120 s near the start).
+        if ($tr.Count -ge 2) { Test-That (Near $tr[1].t 2229 5) "$($case.name): FREE 5 min after the washer stopped (row $($tr[1].t))" }
+        Test-That (($lines -match 'finished_flags=1').Count -eq 1) "$($case.name): one 'done' notification"
+    }
+}
+
 if ($fail) { Write-Host "`n$fail check(s) FAILED" -ForegroundColor Red; exit 1 }
 Write-Host "`nAll checks passed" -ForegroundColor Green

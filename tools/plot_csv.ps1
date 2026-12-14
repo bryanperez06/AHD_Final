@@ -16,7 +16,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Csv,
     [double]$On = 0,      # "clearly running" threshold to draw (0 = none)
     [double]$Off = 0,     # "clearly still" threshold to draw (0 = none)
-    [string]$Title
+    [double]$MaxY = 0,    # cap the y-axis (e.g. 60) so one big spike doesn't squash the rest
+    [string]$Title,
+    [string]$Out          # PNG path (default: next to the CSV)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,11 +53,11 @@ $s.Color = [Drawing.Color]::FromArgb(31, 119, 180)
 $s.BorderWidth = 1
 $chart.Series.Add($s)
 
-$maxY = 0.0
+$peak = 0.0
 foreach ($r in $rows) {
     $t = [double]$r.seconds / 60.0
     $y = [double]$r.activity_mg
-    if ($y -gt $maxY) { $maxY = $y }
+    if ($y -gt $peak) { $peak = $y }
     $s.Points.AddXY($t, $y) | Out-Null
     if ($r.mark -eq '1') {
         $line = New-Object "$DV.VerticalLineAnnotation"
@@ -80,11 +82,12 @@ foreach ($th in @(@{ v = $On; name = 'on'; c = [Drawing.Color]::DarkOrange },
 }
 
 # Make sure threshold lines are inside the plotted range.
-$top = [math]::Max($maxY, [math]::Max($On, $Off))
-if ($top -gt 0) { $area.AxisY.Maximum = [math]::Ceiling($top * 1.1) }
+$top = [math]::Max($peak, [math]::Max($On, $Off))
+if ($MaxY -gt 0) { $area.AxisY.Maximum = $MaxY }
+elseif ($top -gt 0) { $area.AxisY.Maximum = [math]::Ceiling($top * 1.1) }
 $area.AxisY.Minimum = 0
 
-$png = [IO.Path]::ChangeExtension($Csv, '.png')
+$png = if ($Out) { $Out } else { [IO.Path]::ChangeExtension($Csv, '.png') }
 $chart.SaveImage($png, 'Png')
 $mins = [math]::Round(([double]$rows[-1].seconds) / 60.0, 1)
-Write-Host "Saved $png  ($($rows.Count) points, $mins min, peak $([math]::Round($maxY,1)) mg)"
+Write-Host "Saved $png  ($($rows.Count) points, $mins min, peak $([math]::Round($peak,1)) mg)"

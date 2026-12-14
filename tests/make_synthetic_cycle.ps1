@@ -16,7 +16,8 @@
     1620-1920  spin            ~150
     1920-2400  idle (8 min)      ~1   cycle is over
 
-    Expected with on=30, off=10: BUSY within 60 s of 300 s, cycle end at
+    Expected with the laundry.h thresholds (on 20, off 2.5 mg; these levels
+    predate the real recording and still pass): BUSY within 60 s of 300 s, cycle end at
     ~2220 s (1920 + 300), cycle length ~1620 s, and nothing else.
     Fixed random seed, so the file is the same every time.
 #>

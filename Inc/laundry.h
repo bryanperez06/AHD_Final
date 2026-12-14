@@ -49,14 +49,21 @@ typedef enum {
 #define LAUNDRY_FREE_CONFIRM_SEC   (5u * 60u) /* stillness before the cycle counts as ended */
 #endif
 
-/* Activity thresholds in mg (std dev of |a| per second; ~1 mg when still on
- * the bench). PLACEHOLDERS until they are picked from a real recorded cycle:
- * replay the CSV with tests/run_replay.ps1 -On <x> -Off <y> to try values. */
+/* Activity thresholds in mg (std dev of |a| per second), picked from a real
+ * cycle: data/washer1_normal_2026-12-13.csv (median per phase):
+ *
+ *   agitation 34-37   final spin 24   drain pump 14
+ *   rinse fill 5.6 (min 3.7)          washer stopped 0.6 (max 1.0)
+ *
+ * OFF sits between "stopped" and "rinse fill" with >1 mg margin each side.
+ * The old OFF of 10 mg treated the 5.7-minute rinse fill as "still" and
+ * replays to a false FREE mid-cycle. Re-check with each new recording:
+ *   tests/run_replay.ps1 -Csv data/<file>.csv -On <x> -Off <y> */
 #ifndef LAUNDRY_ON_THRESHOLD
-#define LAUNDRY_ON_THRESHOLD       30.0f      /* TODO(A): "clearly running" */
+#define LAUNDRY_ON_THRESHOLD       20.0f      /* "clearly running" */
 #endif
 #ifndef LAUNDRY_OFF_THRESHOLD
-#define LAUNDRY_OFF_THRESHOLD      10.0f      /* TODO(A): "clearly still" */
+#define LAUNDRY_OFF_THRESHOLD      2.5f       /* "clearly still" */
 #endif
 
 /* Set to 1 once door.c (reed switch) is wired in and calls laundry_door_opened(). */
