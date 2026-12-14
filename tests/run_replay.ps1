@@ -173,6 +173,35 @@ if (Test-Path $real) {
         # the file is missing 120 s near the start).
         if ($tr.Count -ge 2) { Test-That (Near $tr[1].t 2229 5) "$($case.name): FREE 5 min after the washer stopped (row $($tr[1].t))" }
         Test-That (($lines -match 'finished_flags=1').Count -eq 1) "$($case.name): one 'done' notification"
+        if ($case.name -eq 'as recorded' -and $tr.Count -ge 2) { $baseFree = $tr[1].t }
+    }
+
+    Write-Host "`nSelf-test 5: bump filter (bumps added to the real cycle after the washer stopped)"
+    # The washer stopped at row ~1929; rows 2050.. are idle (~0.6 mg). A bump
+    # of 1-2 s must not delay FREE; one lasting 3 s counts as movement.
+    $base = Get-Content $real
+    function New-Bumped([double[]]$values, [string]$name) {
+        $out = $base.Clone()
+        for ($i = 0; $i -lt $values.Count; $i++) {
+            $p = $out[2050 + $i].Split(','); $p[1] = '{0:F2}' -f $values[$i]; $out[2050 + $i] = $p -join ','
+        }
+        $f = Join-Path $outDir "washer1_$name.csv"; $out | Set-Content $f -Encoding ascii; $f
+    }
+    $bumps = @(
+        @{ name = '1 s bump (37 mg)'; v = @(37.25); same = $true },
+        @{ name = '2 s bump (37, 80 mg)'; v = @(37.25, 80.0); same = $true },
+        @{ name = '3 s bump (37, 80, 37 mg)'; v = @(37.25, 80.0, 37.25); same = $false }
+    )
+    foreach ($b in $bumps) {
+        $f = New-Bumped $b.v ($b.name -replace '[^0-9a-z]', '')
+        $tr = @(Get-Transitions (Invoke-Replay $f $false -1 'selftest_real'))
+        $got = if ($tr.Count -ge 2) { $tr[1].t } else { -1 }
+        if ($b.same) {
+            Test-That ($tr.Count -eq 2 -and $got -eq $baseFree) "$($b.name) after the washer stopped is ignored: FREE at row $got, same as without it"
+        } else {
+            # Counts as movement: the 5-min count restarts once the bump is over (row 2055).
+            Test-That ($tr.Count -eq 2 -and (Near $got 2354 3)) "$($b.name) counts as movement: FREE delayed to row $got (5 min after it)"
+        }
     }
 }
 

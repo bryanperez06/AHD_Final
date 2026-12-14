@@ -13,10 +13,13 @@
  *                      LAUNDRY_BUSY_CONFIRM_SEC seconds had activity >= ON.
  *                      A window, not "every second in a row", because washers
  *                      pause between agitation strokes.
- *   BUSY -> DONE       activity <  OFF for LAUNDRY_FREE_CONFIRM_SEC seconds in
- *                      a row (any reading >= OFF restarts the count), so quiet
- *                      fill and soak phases, which are shorter, do not end
- *                      the cycle.
+ *   BUSY -> DONE       still for LAUNDRY_FREE_CONFIRM_SEC seconds in a row, so
+ *                      quiet fill and soak phases, which are shorter, do not
+ *                      end the cycle. Movement restarts the count only if it
+ *                      lasts: at least LAUNDRY_MOVE_MIN_LOUD of the last
+ *                      LAUNDRY_MOVE_WINDOW_SEC seconds >= OFF (the median of
+ *                      those seconds is >= OFF). A 1-2 s bump is ignored;
+ *                      every real washer phase is continuous, so it counts.
  *   DONE -> FREE       the door opens (laundry_door_opened(), door sensor).
  *
  * Without the door sensor (LAUNDRY_HAVE_DOOR_SENSOR 0) there is no DONE:
@@ -47,6 +50,13 @@ typedef enum {
 #endif
 #ifndef LAUNDRY_FREE_CONFIRM_SEC
 #define LAUNDRY_FREE_CONFIRM_SEC   (5u * 60u) /* stillness before the cycle counts as ended */
+#endif
+/* Bump filter while BUSY: movement must fill 3 of the last 5 s to count. */
+#ifndef LAUNDRY_MOVE_WINDOW_SEC
+#define LAUNDRY_MOVE_WINDOW_SEC    5u
+#endif
+#ifndef LAUNDRY_MOVE_MIN_LOUD
+#define LAUNDRY_MOVE_MIN_LOUD      3u
 #endif
 
 /* Activity thresholds in mg (std dev of |a| per second), picked from a real

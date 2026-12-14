@@ -118,10 +118,12 @@ int main(void)
         printf("# ERROR: LSM6DSL accelerometer not responding\r\n");
         Error_Handler();
     }
-    printf("# thresholds: on %.1f mg, off %.1f mg; busy when %u of %u s active, done after %u s still\r\n",
+    printf("# thresholds: on %.1f mg, off %.1f mg; busy when %u of %u s active, done after %u s still"
+           " (movement counts if %u of %u s)\r\n",
            (double)LAUNDRY_ON_THRESHOLD, (double)LAUNDRY_OFF_THRESHOLD,
            (unsigned)LAUNDRY_BUSY_MIN_ACTIVE, (unsigned)LAUNDRY_BUSY_CONFIRM_SEC,
-           (unsigned)LAUNDRY_FREE_CONFIRM_SEC);
+           (unsigned)LAUNDRY_FREE_CONFIRM_SEC,
+           (unsigned)LAUNDRY_MOVE_MIN_LOUD, (unsigned)LAUNDRY_MOVE_WINDOW_SEC);
     printf("seconds,activity_mg,mark,state\r\n");
 
     wifi_app_run();  /* never returns; calls app_poll() while it waits */

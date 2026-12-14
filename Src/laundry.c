@@ -14,6 +14,10 @@ static uint8_t window[LAUNDRY_BUSY_CONFIRM_SEC];
 static uint32_t window_pos;
 static uint32_t active_count;  /* number of 1s in window */
 static uint32_t quiet_run;     /* consecutive still seconds while BUSY */
+/* Bump filter while BUSY: the last LAUNDRY_MOVE_WINDOW_SEC seconds, 1 = >= OFF. */
+static uint8_t move_window[LAUNDRY_MOVE_WINDOW_SEC];
+static uint32_t move_pos;
+static uint32_t loud_count;    /* number of 1s in move_window */
 static uint32_t elapsed_sec;   /* current cycle length (see header) */
 static uint32_t last_cycle_sec;
 static uint8_t finished_flag;
@@ -29,10 +33,21 @@ static void clear_window(void)
     active_count = 0;
 }
 
+/* Start of a cycle: treat the last few seconds as moving (they were). */
+static void fill_move_window(void)
+{
+    for (uint32_t i = 0; i < LAUNDRY_MOVE_WINDOW_SEC; i++) {
+        move_window[i] = 1;
+    }
+    move_pos = 0;
+    loud_count = LAUNDRY_MOVE_WINDOW_SEC;
+}
+
 void laundry_init(void)
 {
     state = MACHINE_FREE;
     clear_window();
+    fill_move_window();
     quiet_run = 0;
     elapsed_sec = 0;
     last_cycle_sec = 0;
@@ -80,21 +95,30 @@ void laundry_update(float activity)
             elapsed_sec = LAUNDRY_BUSY_CONFIRM_SEC;
             quiet_run = 0;
             clear_window();
+            fill_move_window();
         }
         break;
     }
 
     case MACHINE_BUSY:
+    {
         elapsed_sec++;
-        if (activity < LAUNDRY_OFF_THRESHOLD) {
-            quiet_run++;
+        uint8_t loud = (activity >= LAUNDRY_OFF_THRESHOLD) ? 1u : 0u;
+        loud_count -= move_window[move_pos];
+        move_window[move_pos] = loud;
+        loud_count += loud;
+        move_pos = (move_pos + 1u) % LAUNDRY_MOVE_WINDOW_SEC;
+
+        if (loud_count >= LAUNDRY_MOVE_MIN_LOUD) {
+            quiet_run = 0;  /* lasting movement: the cycle is still going */
         } else {
-            quiet_run = 0;  /* any movement means the cycle is still going */
+            quiet_run++;    /* still, or a short bump */
         }
         if (quiet_run >= LAUNDRY_FREE_CONFIRM_SEC) {
             end_cycle();
         }
         break;
+    }
     }
 }
 

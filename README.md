@@ -15,7 +15,7 @@ A vibration sensor on a dorm washer that tells students whether it is **FREE**, 
 | FREE / BUSY / DONE state machine, LED2 | A | ✅ Done, tested on a real washer cycle |
 | Thresholds from real data | A | ✅ Done (one cycle; see [Limitations](#limitations)) |
 | Claim button | A | ✅ Done, tested on hardware |
-| Replay test (runs recorded CSVs through the real C code) | A | ✅ 19/19 checks pass |
+| Replay test (runs recorded CSVs through the real C code) | A | ✅ 22/22 checks pass |
 | Wi-Fi connection ([wifi_app.c](Src/wifi_app.c)) | B | ✅ Merged and tested on a phone hotspot (2026-12-13) |
 | Status web page | B | ✅ Tested; readings keep pace while pages are served |
 | Push notification (ntfy), claimed loads only | B | ✅ Tested: claimed cycle notified, unclaimed did not |
@@ -30,10 +30,10 @@ A vibration sensor on a dorm washer that tells students whether it is **FREE**, 
    | From | To | When |
    |---|---|---|
    | FREE or DONE | BUSY | at least **45 of the last 60 s** have activity ≥ **20 mg** |
-   | BUSY | DONE (with door sensor) or FREE (without) | **300 s in a row** with activity < **2.5 mg** |
+   | BUSY | DONE (with door sensor) or FREE (without) | **300 s in a row** with no lasting movement (see below) |
    | DONE | FREE | the door opens (`laundry_door_opened()`) |
 
-   The "45 of 60" window lets the brief pauses between agitation strokes through; any movement above 2.5 mg restarts the 5-minute quiet count, so fill, soak and drain phases keep the machine BUSY.
+   The "45 of 60" window lets the brief pauses between agitation strokes through. While BUSY, movement restarts the 5-minute quiet count only if it **lasts: at least 3 of the last 5 s at 2.5 mg or more**. Fill, soak and drain are continuous, so they keep the machine BUSY; a 1–2 s bump (someone leaning on the washer, a neighbouring machine) is ignored and no longer delays FREE by up to 5 minutes.
 4. **Claim button.** Pressing the blue USER button while BUSY claims the load. Only a claimed cycle raises `laundry_notify_due()` when it ends; the claim then clears for the next load. Presses while FREE or DONE are ignored. The button is debounced (30 ms).
 5. **LED2.**
 
@@ -132,7 +132,7 @@ Button presses show as red dashed lines; `-On`/`-Off` draw thresholds; `-MaxY` c
 [tests/run_replay.ps1](tests/run_replay.ps1) compiles the real `laundry.c` for the PC and feeds it a CSV, one row per second, so thresholds can be checked without running another wash.
 
 ```powershell
-# Self-test: 19 checks on a synthetic cycle and the real recorded cycle
+# Self-test: 22 checks on a synthetic cycle and the real recorded cycle
 powershell -ExecutionPolicy Bypass -File tests\run_replay.ps1
 
 # Replay a recording, optionally with other thresholds
@@ -145,6 +145,7 @@ The self-test covers:
 2. **Door sensor:** BUSY → DONE at the end, DONE → FREE when the door opens, flag fires on DONE only.
 3. **Claim button:** claimed → 1 notification; unclaimed → 0; a press while FREE is ignored; with the door sensor the notification comes on DONE; the claim always clears at the end.
 4. **Real cycle:** the 2026-12-13 recording, as recorded and with the accidental bump removed, gives exactly one BUSY, one FREE 5 min after the washer stopped, and one "done" flag.
+5. **Bump filter:** bumps added to the same recording after the washer stopped. A 1 s (37 mg) or 2 s (37, 80 mg) bump leaves FREE at the same second as without it; a 3 s bump counts as movement and delays FREE by 5 minutes.
 
 ## Results
 
@@ -224,6 +225,12 @@ On a phone hotspot, with a test build whose quiet wait is 30 s instead of 300 s 
 | Readings while Wi-Fi is blocked | ✅ A failed 30 s connect attempt and a 5 s restart were both covered by the queue, no data lost |
 | Claimed cycle | ✅ BUSY, claimed, FREE 30 s after the last movement, ntfy notification arrived on the phone, web server back 5 s later |
 | Unclaimed cycle | ✅ BUSY, FREE, no notification |
+
+### Idle washer and the bump filter, 2026-12-14
+
+A second recording ([data/washer1_idle_2026-12-14.csv](data/washer1_idle_2026-12-14.csv), 232 s from 17:12:37) caught a washer that had already stopped: about **0.7 mg**, the same as the 2026-12-13 end of cycle. It still had **7 single-second spikes** of 2.6–7.5 mg (17:12:41, 17:12:53, 17:13:03, 17:13:31, 17:14:07, 17:15:06, 17:15:07), most likely a neighbouring machine or people nearby. With the original rule (any second ≥ 2.5 mg restarts the count), each one restarted the 5-minute wait, so the board was still BUSY more than 4 minutes after the last real movement. No 5-second window holds more than 2 of these spikes, so the bump filter (3 of 5 s) ignores all of them.
+
+The recording ends at 17:16:27 because flashing the bump-filter firmware reset the board mid-recording, before it reached FREE. It has no cycle start or FREE moment, so it is not used for timing results.
 ## Limitations
 
 - **One washer, one cycle.** Thresholds come from a single normal cycle. A different machine or setting could have a quieter fill. Replay every new recording with `tests\run_replay.ps1 -Csv ...` before trusting the values.
