@@ -16,15 +16,15 @@ A vibration sensor on a dorm washer that tells students whether it is **FREE**, 
 | Thresholds from real data | A | ✅ Done (one cycle; see [Limitations](#limitations)) |
 | Claim button | A | ✅ Done, tested on hardware |
 | Replay test (runs recorded CSVs through the real C code) | A | ✅ 19/19 checks pass |
-| Wi-Fi connection (`wifi_app.c`) | B | ⬜ Not started; ST's driver is in `Drivers/WiFi/` |
-| Status web page (`webpage.c`) | B | ⬜ Not started |
-| Push notification (ntfy) | B | ⬜ Not started; call it when `laundry_notify_due()` returns 1 |
+| Wi-Fi connection ([wifi_app.c](Src/wifi_app.c)) | B | ✅ Merged and tested on a phone hotspot (2026-12-13) |
+| Status web page | B | ✅ Tested; readings keep pace while pages are served |
+| Push notification (ntfy), claimed loads only | B | ✅ Tested: claimed cycle notified, unclaimed did not |
 | Door sensor (`door.c`) | B | ⬜ Not started; call `laundry_door_opened()` |
 
 ## How it works
 
-1. **Sampling.** TIM6 fires 50 times a second; each tick the main loop reads the accelerometer (set to 104 Hz, ±4 g) and computes the magnitude |a|.
-2. **Activity.** Once a second, *activity* = standard deviation of |a| over that second, in mg. Gravity and board tilt cancel out; only shaking remains. A still board reads about 0.6 mg.
+1. **Sampling.** TIM6 fires 50 times a second; the TIM6 interrupt reads the accelerometer (set to 104 Hz, ±4 g) and computes the magnitude |a|. Sampling, the button and LED2 all run in this interrupt ([vibration.c](Src/vibration.c), [ui.c](Src/ui.c)), so the Wi-Fi code can block the main loop without losing data.
+2. **Activity.** Once a second, *activity* = standard deviation of |a| over that second, in mg, put in a 64-second queue. Gravity and board tilt cancel out; only shaking remains. A still board reads about 0.6 mg. The main loop takes values from the queue in order (`app_poll()` in [main.c](Src/main.c)), so a long Wi-Fi wait only delays the CSV lines.
 3. **State machine** ([Src/laundry.c](Src/laundry.c)), pure logic with no hardware calls so it also builds on a PC:
 
    | From | To | When |
@@ -44,6 +44,8 @@ A vibration sensor on a dorm washer that tells students whether it is **FREE**, 
    | Solid with a short dark flick each second | BUSY, claimed |
    | 3 fast blinks | Claim accepted |
    | Blinking 1 Hz | DONE (door sensor builds only) |
+
+6. **Wi-Fi** ([wifi_app.c](Src/wifi_app.c), based on ST's WiFi_HTTP_Server example and LaShae's additions). The board joins the network in `Inc/wifi_secrets.h` and serves a status page on port 80: Washer 1, FREE / BUSY / DONE, minutes running, and whether the load is claimed; it refreshes every 10 s. While waiting for a browser it calls `app_poll()` about once a second. When a **claimed** cycle ends it posts "Washer 1 is done" to the ntfy topic `laundrylink-team10-dorma-washer1`, then restarts the Wi-Fi module and web server (LaShae found the page stopped updating otherwise). Without Wi-Fi the sensor keeps running, and it retries every 60 s.
 
 ### Interface for Person B ([Inc/laundry.h](Inc/laundry.h))
 
@@ -66,6 +68,18 @@ The two "once" flags are independent: reading one does not clear the other. `mai
 - **VS Code** with the **STM32Cube** extension. Opening the folder installs the toolchain pinned in `.settings/bundles.store.json` (GCC 15.3.1, CMake, Ninja).
 - For the replay test only: **Visual Studio** with "Desktop development with C++" (the script uses its clang). Not needed to build the firmware.
 - Python is not needed; the tools are PowerShell scripts.
+
+### Wi-Fi login
+
+The login is kept out of GitHub. Each person makes their own copy:
+
+```powershell
+Copy-Item Inc\wifi_secrets_template.h Inc\wifi_secrets.h
+```
+
+Then edit `Inc\wifi_secrets.h` with your network name and password. It is listed in `.gitignore`. The network must be **2.4 GHz WPA2-Personal** (home router or phone hotspot; school networks that ask for a username do not work). Without the file the build stops with a message saying what to do; with the template values unchanged the board runs without Wi-Fi.
+
+To get notifications, install the **ntfy** app on your phone and subscribe to `laundrylink-team10-dorma-washer1`.
 
 ### Build, flash, debug
 
@@ -90,7 +104,7 @@ seconds,activity_mg,mark,state
 136,221.08,0,BUSY
 ```
 
-`mark` is 1 in the second the button was pressed. Lines starting with `#` are events, e.g. `# FREE -> BUSY at 136 s` or `# load claimed at 137 s`.
+`mark` is 1 on the first line after the button was pressed. Lines starting with `#` are events, e.g. `# FREE -> BUSY at 136 s`, `# load claimed at 137 s`, or `# wifi: connected, status page at http://192.168.1.23`. Open that address on a phone or laptop on the same network to see the status page.
 
 ## Recording a cycle
 
@@ -199,17 +213,32 @@ Shaking the board by hand ([log](data/claim_test_2026-12-13_1832.csv)):
 | Press while BUSY | ✅ `load claimed at 137 s` |
 | Still for 5 min | ✅ FREE at 440 s, exactly 300 s after the shaking stopped, with `claimed: notification due` |
 
+### Wi-Fi bench test, 2026-12-13
+
+On a phone hotspot, with a test build whose quiet wait is 30 s instead of 300 s (`-DLAUNDRY_TEST_FREE_SEC=30`), shaking the board by hand ([log](data/wifi_test_2026-12-13_2348.csv)):
+
+| Check | Result |
+|---|---|
+| Join network, serve page | ✅ Connected in about 7 s; page showed FREE / BUSY / claimed correctly |
+| Readings while pages load | ✅ No seconds missing; at most a 2 s delay while a page is sent, then caught up |
+| Readings while Wi-Fi is blocked | ✅ A failed 30 s connect attempt and a 5 s restart were both covered by the queue, no data lost |
+| Claimed cycle | ✅ BUSY, claimed, FREE 30 s after the last movement, ntfy notification arrived on the phone, web server back 5 s later |
+| Unclaimed cycle | ✅ BUSY, FREE, no notification |
 ## Limitations
 
 - **One washer, one cycle.** Thresholds come from a single normal cycle. A different machine or setting could have a quieter fill. Replay every new recording with `tests\run_replay.ps1 -Csv ...` before trusting the values.
 - **Cycle length is approximate.** The board assumes vibration began a full 60 s before BUSY; if it reached 45 of 60 sooner, the reported length is up to 15 s too long.
 - **About 2 minutes are missing** from the start of the recording (19–86 s and 202–253 s), all during wash agitation: an ST-LINK buffering problem since fixed in the logger, and a minute lost while testing that fix. Replay treats the rows as consecutive, which shortens that phase slightly but does not affect the end-of-cycle checks.
 - **The board must stay connected** to the laptop for logging. On a USB power bank it still detects cycles, but nothing is recorded.
+- **Wi-Fi drops are only noticed after a notification.** If the network drops mid-cycle, the page stays down until the next notification restarts the module.
+- **A notification is lost if Wi-Fi is down** when the claimed cycle ends.
 
 ## Repository layout
 
 ```
-Src/, Inc/          firmware: main.c, vibration.c (sensor), laundry.c (state machine, claim)
+Src/, Inc/          firmware: main.c, vibration.c (sensor), laundry.c (state machine, claim),
+                    ui.c (button, LED2), wifi_app.c (Wi-Fi, status page, ntfy)
+Inc/wifi_secrets_template.h   copy to Inc/wifi_secrets.h (git-ignored) with your Wi-Fi login
 Drivers/            ST HAL, CMSIS, board BSP, LSM6DSL driver, es_wifi (from STM32CubeL4)
 tools/              log_serial.ps1 (record), plot_csv.ps1 (plot)
 tests/              replay.c + run_replay.ps1 (PC replay test), synthetic cycle

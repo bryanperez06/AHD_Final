@@ -15,3 +15,6 @@ Release/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Wi-Fi login: each person fills in their own copy of Inc/wifi_secrets_template.h
+Inc/wifi_secrets.h

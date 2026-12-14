@@ -165,6 +165,20 @@ void TIM6_DACUNDER_IRQHandler(void)
   HAL_TIM_IRQHandler(&htim6);
 }
 
+/* Wi-Fi module (es_wifi_io.c): data-ready pin PE1 on EXTI line 1, and the
+ * SPI3 bus. HAL_GPIO_EXTI_Callback() is in wifi_app.c. */
+extern SPI_HandleTypeDef hspi;
+
+void EXTI1_IRQHandler(void)
+{
+  HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_1);
+}
+
+void SPI3_IRQHandler(void)
+{
+  HAL_SPI_IRQHandler(&hspi);
+}
+
 
 /**
   * @}
