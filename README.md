@@ -171,7 +171,7 @@ One normal cycle on washer 1, 44.7 minutes recorded ([CSV](data/washer1_normal_2
 
 - The board switched to **FREE at 18:11:26**, **5 min 1 s** after the washer stopped (target: about 5 min). The extra second is the button press itself, which read 10 mg and restarted the count.
 - **No false transitions** during the live run.
-- Time to BUSY could not be measured: the washer had already started when the board began recording, so the exact start time isn't in the data.
+- **Time to BUSY: at most 68 s** after agitation started (target: about 1 min). The data starting at 6 s shows the washer filling (6–7 mg, FREE); the next row saved, 87 s, is already agitation and BUSY. Agitation started somewhere in the missing 19–86 s, so the exact time can't be measured, but BUSY came no later than 87 − 19 = 68 s after it.
 
 ### The rinse fill problem, and why the thresholds changed
 
