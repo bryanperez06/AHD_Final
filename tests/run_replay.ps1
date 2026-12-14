@@ -66,7 +66,7 @@ function Build-Replay([string[]]$defines, [string]$tag) {
 
 function Format-Num([double]$v) { $v.ToString('0.0###', [Globalization.CultureInfo]::InvariantCulture) + 'f' }
 
-function Invoke-Replay([string]$csvPath, [bool]$door, [int]$doorAfter, [string]$tag) {
+function Invoke-Replay([string]$csvPath, [bool]$door, [int]$doorAfter, [string]$tag, [int]$claimAt = -1) {
     $defs = @()
     if ($On -gt 0) { $defs += "LAUNDRY_ON_THRESHOLD=$(Format-Num $On)" }
     if ($Off -gt 0) { $defs += "LAUNDRY_OFF_THRESHOLD=$(Format-Num $Off)" }
@@ -74,6 +74,7 @@ function Invoke-Replay([string]$csvPath, [bool]$door, [int]$doorAfter, [string]$
     $exe = Build-Replay $defs $tag
     $a = @($csvPath)
     if ($door -and $doorAfter -ge 0) { $a += @('--door-open-after', "$doorAfter") }
+    if ($claimAt -ge 0) { $a += @('--claim-at', "$claimAt") }
     $out = & $exe @a
     if ($LASTEXITCODE -ne 0) { throw "replay failed: $out" }
     return $out
@@ -139,9 +140,26 @@ if ($tr.Count -ge 3) {
 }
 Test-That (($lines -match 'finished_flags=1').Count -eq 1) "notification flag fired once, on DONE (not on door open)"
 
+Write-Host "`nSelf-test 3: claim button (synthetic cycle: BUSY ~346 s, ends ~2220 s)"
+function Get-Summary($lines) { ($lines | Where-Object { $_ -match '^SUMMARY' }) }
+$cases = @(
+    @{ name = 'claimed while BUSY (row 1000)'; at = 1000; door = $false; claim = 'accepted'; notify = 1 },
+    @{ name = 'never claimed'; at = -1; door = $false; claim = $null; notify = 0 },
+    @{ name = 'press while FREE (row 100) is ignored'; at = 100; door = $false; claim = 'ignored'; notify = 0 },
+    @{ name = 'claimed, door sensor: notify on DONE'; at = 1000; door = $true; claim = 'accepted'; notify = 1 }
+)
+foreach ($c in $cases) {
+    $tag = if ($c.door) { 'selftest_door' } else { 'selftest' }
+    $lines = Invoke-Replay $syn $c.door 60 $tag $c.at
+    $sum = Get-Summary $lines
+    $claimLine = $lines | Where-Object { $_ -match '^CLAIM' }
+    $claimOk = if ($c.claim) { $claimLine -match $c.claim } else { -not $claimLine }
+    Test-That ($claimOk -and $sum -match "notify_flags=$($c.notify) " -and $sum -match 'claimed_at_end=0' -and $sum -match 'finished_flags=1') "$($c.name): $($c.notify) notification(s), claim cleared at the end"
+}
+
 $real = Join-Path $root 'data\washer1_normal_2026-12-13.csv'
 if (Test-Path $real) {
-    Write-Host "`nSelf-test 3: real cycle (washer 1, 2026-12-13)"
+    Write-Host "`nSelf-test 4: real cycle (washer 1, 2026-12-13)"
     # The recording has an accidental bump at t=1037 s (17:49:35) that hid a
     # false FREE during the 5.7-min rinse fill. Test with and without it.
     $nobump = Join-Path $outDir 'washer1_nobump.csv'

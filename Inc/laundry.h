@@ -96,11 +96,34 @@ uint32_t laundry_get_elapsed_sec(void);
 uint32_t laundry_get_last_cycle_sec(void);
 
 /**
- * Returns 1 exactly once after a cycle ends (BUSY -> DONE, or BUSY -> FREE
- * without the door sensor), then 0 until the next cycle ends. Use it to send
- * the "Washer 1 is done" notification.
+ * Returns 1 exactly once after any cycle ends (BUSY -> DONE, or BUSY -> FREE
+ * without the door sensor), then 0 until the next cycle ends. Use it for a
+ * "notify everyone" notification (the fallback if the claim button is cut).
  */
 uint8_t laundry_cycle_just_finished(void);
+
+/* ---- Claim button (days 6-8) ---------------------------------------------
+ * Whoever starts a load presses the board's button to claim it. Only a
+ * claimed cycle produces a notification, and the claim is cleared when the
+ * cycle ends, so the next load starts unclaimed. Pressing again while
+ * claimed keeps it claimed (the same button also marks events in the CSV
+ * log, so it must not toggle).
+ */
+
+/** Claim the current load. Accepted only while BUSY.
+ *  @return 1 if the load is now claimed, 0 if ignored (not BUSY). */
+uint8_t laundry_claim(void);
+
+/** 1 while the running cycle is claimed. */
+uint8_t laundry_is_claimed(void);
+
+/**
+ * Returns 1 exactly once after a CLAIMED cycle ends, then 0. Send the
+ * "Washer 1 is done" push notification when this returns 1 (Person B).
+ * Independent of laundry_cycle_just_finished(): reading one does not clear
+ * the other.
+ */
+uint8_t laundry_notify_due(void);
 
 /** Door sensor event (door.c): call when the door goes from closed to open.
  *  Moves DONE -> FREE; ignored in other states. */

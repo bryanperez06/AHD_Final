@@ -1,6 +1,7 @@
 /**
  * @file    laundry.c
- * @brief   LaundryLink FREE/BUSY/DONE state machine (Person A, days 3-5).
+ * @brief   LaundryLink FREE/BUSY/DONE state machine and load claim
+ *          (Person A, days 3-8).
  *
  * Pure logic with no HAL calls, so the same file builds for the board and
  * for the PC replay test (tests/replay.c). See laundry.h for the rules.
@@ -16,6 +17,8 @@ static uint32_t quiet_run;     /* consecutive still seconds while BUSY */
 static uint32_t elapsed_sec;   /* current cycle length (see header) */
 static uint32_t last_cycle_sec;
 static uint8_t finished_flag;
+static uint8_t claimed;        /* current cycle claimed by the button */
+static uint8_t notify_flag;    /* a claimed cycle ended; read by laundry_notify_due() */
 
 static void clear_window(void)
 {
@@ -34,6 +37,8 @@ void laundry_init(void)
     elapsed_sec = 0;
     last_cycle_sec = 0;
     finished_flag = 0;
+    claimed = 0;
+    notify_flag = 0;
 }
 
 static void end_cycle(void)
@@ -42,6 +47,10 @@ static void end_cycle(void)
      * finished, so they are not part of the cycle. */
     last_cycle_sec = (elapsed_sec > quiet_run) ? (elapsed_sec - quiet_run) : 0u;
     finished_flag = 1;
+    if (claimed) {
+        notify_flag = 1;
+        claimed = 0;  /* the next load starts unclaimed */
+    }
     quiet_run = 0;
 #if LAUNDRY_HAVE_DOOR_SENSOR
     state = MACHINE_DONE;
@@ -108,6 +117,27 @@ uint8_t laundry_cycle_just_finished(void)
 {
     uint8_t f = finished_flag;
     finished_flag = 0;
+    return f;
+}
+
+uint8_t laundry_claim(void)
+{
+    if (state != MACHINE_BUSY) {
+        return 0;
+    }
+    claimed = 1;
+    return 1;
+}
+
+uint8_t laundry_is_claimed(void)
+{
+    return claimed;
+}
+
+uint8_t laundry_notify_due(void)
+{
+    uint8_t f = notify_flag;
+    notify_flag = 0;
     return f;
 }
 

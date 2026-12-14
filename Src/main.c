@@ -1,7 +1,7 @@
 /**
  * @file    main.c
- * @brief   LaundryLink - vibration sensing and FREE/BUSY/DONE detection
- *          (Person A, days 1-5).
+ * @brief   LaundryLink - vibration sensing, FREE/BUSY/DONE detection and
+ *          the claim button (Person A, days 1-8).
  *
  * Streams one CSV line per second over the ST-LINK virtual COM port
  * (115200 8N1):
@@ -14,10 +14,19 @@
  *                spin, end) so they line up with the plot.
  *   state        FREE, BUSY or DONE from laundry.c
  *
- * Lines starting with '#' are comments (state changes are reported this way);
- * tools/log_serial.ps1 shows them but does not save them.
+ * Lines starting with '#' are comments (state changes and claims are
+ * reported this way); tools/log_serial.ps1 shows them but does not save them.
  *
- * LED2: off = FREE, solid = BUSY, blinking = DONE.
+ * Blue user button (debounced): always sets the CSV mark; while BUSY it also
+ * claims the load (laundry_claim()), so the owner gets the "done"
+ * notification.
+ *
+ * LED2:
+ *   FREE             off
+ *   BUSY             solid
+ *   BUSY, claimed    solid with a short dark flick every second
+ *   DONE             blinking 1 Hz
+ *   claim accepted   3 fast blinks, then back to the pattern above
  */
 #include <stdio.h>
 #include "main.h"
@@ -38,13 +47,63 @@ static const char *state_name(machine_state_t s)
     }
 }
 
-/* Called once per second. */
-static void show_state_on_led(machine_state_t s)
+/* ---- Button ---------------------------------------------------------------
+ * The pin must read the same for BUTTON_DEBOUNCE_MS before a change counts,
+ * so contact bounce cannot produce extra presses. */
+#define BUTTON_DEBOUNCE_MS  30u
+
+/** Call every loop. Returns 1 once per real press (debounced). */
+static uint8_t button_pressed_event(uint32_t now_ms)
 {
-    if (s == MACHINE_BUSY) {
+    static uint8_t stable = 0;       /* debounced level: 1 = pressed */
+    static uint8_t last_raw = 0;
+    static uint32_t raw_since = 0;
+
+    uint8_t raw = (BSP_PB_GetState(BUTTON_USER) == GPIO_PIN_RESET); /* low = pressed */
+    if (raw != last_raw) {
+        last_raw = raw;
+        raw_since = now_ms;
+    }
+    if (raw != stable && (now_ms - raw_since) >= BUTTON_DEBOUNCE_MS) {
+        stable = raw;
+        return stable;  /* report the press edge only, not the release */
+    }
+    return 0;
+}
+
+/* ---- LED2 -----------------------------------------------------------------*/
+#define CONFIRM_BLINK_MS  100u   /* claim confirmation: 3 blinks = 6 x 100 ms */
+#define CONFIRM_TOTAL_MS  (6u * CONFIRM_BLINK_MS)
+
+static uint32_t confirm_start_ms;
+static uint8_t confirm_active;
+
+static void led_confirm_claim(uint32_t now_ms)
+{
+    confirm_start_ms = now_ms;
+    confirm_active = 1;
+}
+
+/** Call every loop: sets LED2 from the state, the claim and the time. */
+static void led_update(uint32_t now_ms, machine_state_t s, uint8_t claimed)
+{
+    uint8_t on;
+    if (confirm_active && (now_ms - confirm_start_ms) < CONFIRM_TOTAL_MS) {
+        /* off-on-off-on-off-on, 100 ms each */
+        on = (uint8_t)((((now_ms - confirm_start_ms) / CONFIRM_BLINK_MS) % 2u) == 1u);
+    } else {
+        confirm_active = 0;
+        uint32_t phase = now_ms % 1000u;
+        if (s == MACHINE_BUSY) {
+            on = claimed ? (uint8_t)(phase >= 100u) : 1u;  /* claimed: dark 100 ms/s */
+        } else if (s == MACHINE_DONE) {
+            on = (uint8_t)(phase < 500u);
+        } else {
+            on = 0;
+        }
+    }
+    if (on) {
         BSP_LED_On(LED2);
-    } else if (s == MACHINE_DONE) {
-        BSP_LED_Toggle(LED2);
     } else {
         BSP_LED_Off(LED2);
     }
@@ -74,26 +133,29 @@ int main(void)
     printf("seconds,activity_mg,mark,state\r\n");
 
     uint32_t seconds = 0;
-    uint8_t was_pressed = 0;
     uint8_t mark = 0;
     machine_state_t prev = laundry_get_state();
 
     for (;;) {
+        uint32_t now_ms = HAL_GetTick();
         float activity;
         if (vibration_poll(&activity)) {
             seconds++;
+            uint8_t was_claimed = laundry_is_claimed();
             laundry_update(activity);
             machine_state_t now = laundry_get_state();
 
             /* Report changes by comparing states, not with
-             * laundry_cycle_just_finished(): that flag is read once, and the
-             * notification code (Person B) needs it. */
+             * laundry_cycle_just_finished() / laundry_notify_due(): those
+             * flags are read once, and the notification code (Person B)
+             * needs them. */
             if (now != prev) {
                 printf("# %s -> %s at %lu s", state_name(prev), state_name(now),
                        (unsigned long)seconds);
                 if (prev == MACHINE_BUSY) {
-                    printf(" (cycle length %lu s)",
-                           (unsigned long)laundry_get_last_cycle_sec());
+                    printf(" (cycle length %lu s, %s)",
+                           (unsigned long)laundry_get_last_cycle_sec(),
+                           was_claimed ? "claimed: notification due" : "not claimed: no notification");
                 }
                 printf("\r\n");
                 prev = now;
@@ -102,15 +164,22 @@ int main(void)
             printf("%lu,%.2f,%u,%s\r\n", (unsigned long)seconds, (double)activity,
                    mark, state_name(now));
             mark = 0;
-            show_state_on_led(now);
         }
 
-        /* User button reads low while pressed; latch a mark for this second. */
-        uint8_t pressed = (BSP_PB_GetState(BUTTON_USER) == GPIO_PIN_RESET);
-        if (pressed && !was_pressed) {
-            mark = 1;
+        if (button_pressed_event(now_ms)) {
+            mark = 1;  /* CSV mark for the current second */
+            if (laundry_is_claimed()) {
+                led_confirm_claim(now_ms);  /* already claimed: just confirm again */
+            } else if (laundry_claim()) {
+                printf("# load claimed at %lu s\r\n", (unsigned long)seconds);
+                led_confirm_claim(now_ms);
+            } else {
+                printf("# button: claim ignored (machine is %s)\r\n",
+                       state_name(laundry_get_state()));
+            }
         }
-        was_pressed = pressed;
+
+        led_update(now_ms, laundry_get_state(), laundry_is_claimed());
     }
 }
 

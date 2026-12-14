@@ -26,13 +26,22 @@ static const char *name(machine_state_t s)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: replay <cycle.csv> [--door-open-after <sec>]\n");
+        fprintf(stderr, "usage: replay <cycle.csv> [--door-open-after <sec>] [--claim-at <row>]\n");
         return 2;
     }
-    /* Optional: simulate someone opening the door N seconds after DONE. */
+    /* Optional: simulate someone opening the door N seconds after DONE, and
+     * pressing the claim button at a given row. */
     long door_after = -1;
-    if (argc >= 4 && strcmp(argv[2], "--door-open-after") == 0) {
-        door_after = atol(argv[3]);
+    long claim_at = -1;
+    for (int a = 2; a + 1 < argc; a += 2) {
+        if (strcmp(argv[a], "--door-open-after") == 0) {
+            door_after = atol(argv[a + 1]);
+        } else if (strcmp(argv[a], "--claim-at") == 0) {
+            claim_at = atol(argv[a + 1]);
+        } else {
+            fprintf(stderr, "unknown option %s\n", argv[a]);
+            return 2;
+        }
     }
 
     FILE *f = fopen(argv[1], "r");
@@ -64,7 +73,8 @@ int main(int argc, char **argv)
 
     laundry_init();
     machine_state_t prev = laundry_get_state();
-    long rows = 0, transitions = 0, done_at = -1, finished_flags = 0;
+    long rows = 0, transitions = 0, done_at = -1, finished_flags = 0, notify_flags = 0;
+    int claim_result = -1;  /* -1 = no claim attempted */
 
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '#' || line[0] == '\r' || line[0] == '\n') {
@@ -78,8 +88,13 @@ int main(int argc, char **argv)
             continue;
         }
         rows++;
+        if (rows == claim_at) {
+            claim_result = laundry_claim();
+            printf("CLAIM %ld %s\n", rows, claim_result ? "accepted" : "ignored");
+        }
         laundry_update((float)atof(tok));
         finished_flags += laundry_cycle_just_finished();
+        notify_flags += laundry_notify_due();
 
         machine_state_t now = laundry_get_state();
         if (now == MACHINE_DONE && done_at < 0) {
@@ -101,7 +116,8 @@ int main(int argc, char **argv)
     }
     fclose(f);
 
-    printf("SUMMARY rows=%ld transitions=%ld finished_flags=%ld final=%s\n",
-           rows, transitions, finished_flags, name(prev));
+    printf("SUMMARY rows=%ld transitions=%ld finished_flags=%ld notify_flags=%ld claimed_at_end=%u final=%s\n",
+           rows, transitions, finished_flags, notify_flags,
+           (unsigned)laundry_is_claimed(), name(prev));
     return 0;
 }
